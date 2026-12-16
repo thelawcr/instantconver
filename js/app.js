@@ -150,3 +150,5 @@ document.addEventListener("click", e => {
   if (e.target.tagName === "DIALOG") e.target.close();
 });
 build();
+// Service worker: guarda la app y sus librerías para usarla sin conexión (solo en https o localhost).
+if ("serviceWorker" in navigator && /^https:$|^http:$/.test(location.protocol)) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => { }));

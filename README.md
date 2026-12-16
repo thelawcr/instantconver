@@ -5,13 +5,25 @@ Conversor de documentos e imágenes que funciona por completo en el navegador: l
 ## Estructura
 
 ```
-index.html          Página, textos de ayuda y textos legales
-css/styles.css      Estilos
-js/app.js           Estado, rueda de formatos, carga de archivos y botones
-js/converters.js    Lógica de conversión
-vendor/             Librerías de terceros (no editar)
-docs/               Material que no se publica en el sitio
+index.html               Página, textos de ayuda y textos legales
+css/styles.css           Estilos
+js/app.js                Estado, rueda de formatos, carga de archivos y botones
+js/converters.js         Lógica de conversión
+sw.js                    Service worker (uso sin conexión)
+manifest.webmanifest     Datos para instalar la app (PWA)
+icons/                   Iconos de la PWA e imagen para redes sociales
+vercel.json              Cabeceras de seguridad y de caché
+vendor/                  Librerías de terceros (no editar)
+docs/                    Material que no se publica en el sitio
 ```
+
+## PWA y uso sin conexión
+
+`sw.js` guarda la app y sus librerías en caché la primera vez que se abre. Las librerías de `vendor/` e `icons/` salen de la caché primero; el resto (HTML, CSS, JS) intenta la red primero y usa la caché si no hay conexión. **Si cambias algo en `vendor/` o `icons/`, o añades un archivo que deba funcionar sin conexión, sube el número de `CACHE` en `sw.js` y añade el archivo a `SHELL`.**
+
+## Seguridad
+
+`vercel.json` define una política de seguridad de contenido (CSP) estricta: solo se ejecutan scripts de este mismo sitio y no se permiten conexiones ni imágenes externas. Eso respalda la promesa de que los archivos nunca salen del navegador. Si añades una librería o un recurso externo, la CSP lo bloqueará hasta que la actualices.
 
 `converters.js` debe cargarse antes que `app.js`. Comparten variables globales, por eso `index.html` los incluye como scripts normales y no como módulos.
 
