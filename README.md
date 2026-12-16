@@ -23,7 +23,7 @@ docs/                    Material que no se publica en el sitio
 
 ## Seguridad
 
-`vercel.json` define una política de seguridad de contenido (CSP) estricta: solo se ejecutan scripts de este mismo sitio y no se permiten conexiones ni imágenes externas. Eso respalda la promesa de que los archivos nunca salen del navegador. Si añades una librería o un recurso externo, la CSP lo bloqueará hasta que la actualices.
+`vercel.json` define una política de seguridad de contenido (CSP) estricta: solo se ejecutan scripts de este mismo sitio y no se permiten conexiones ni imágenes externas. `'wasm-unsafe-eval'` está permitido únicamente para que el motor de OCR (WebAssembly) pueda iniciarse. Eso respalda la promesa de que los archivos nunca salen del navegador. Si añades una librería o un recurso externo, la CSP lo bloqueará hasta que la actualices.
 
 `converters.js` debe cargarse antes que `app.js`. Comparten variables globales, por eso `index.html` los incluye como scripts normales y no como módulos.
 
@@ -44,4 +44,12 @@ npx serve .
 | pdf.js | 3.11.174 | Apache-2.0 | Leer PDF |
 | jsPDF | 2.5.1 | MIT | Generar PDF |
 | html2canvas | 1.4.1 | MIT | Capturar páginas para el PDF |
-| JSZip | 3.10.1 | MIT o GPL-3.0 | Generar DOCX |
+| JSZip | 3.10.1 | MIT o GPL-3.0 | Generar DOCX y ZIP |
+| pdf-lib | 1.17.1 | MIT | Unir, dividir y extraer páginas de PDF |
+| tesseract.js | 7.0.0 | Apache-2.0 | OCR (`vendor/tesseract/`) |
+| tesseract.js-core | 7.0.0 | Apache-2.0 | Motor de OCR en WASM. Tres variantes (`lstm`, `simd-lstm`, `relaxedsimd-lstm`); el worker elige según el navegador |
+| @tesseract.js-data/spa, eng | 1.0.0 | MIT | Idiomas del OCR, modelo `4.0.0_best_int` (`vendor/tesseract/lang/`) |
+
+### OCR
+
+El OCR carga todo desde `vendor/tesseract/` (`workerPath`, `corePath` y `langPath` apuntan ahí en `ocrWorker()`), así que no se descarga nada de un CDN. **`tesseract.js` y `tesseract.js-core` deben ir en la misma versión mayor**: la 7.x del worker pide variantes del motor que no existen en la 6.x. Pesa unos 17 MB y no se precarga en el service worker; se guarda en caché la primera vez que se usa. Para añadir otro idioma, copia su `.traineddata.gz` a `vendor/tesseract/lang/` y agrégalo en `createWorker`.
