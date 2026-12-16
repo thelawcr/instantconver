@@ -375,6 +375,41 @@ body.drag::after {
   background: var(--slice-h)
 }
 
+.acts[hidden] {
+  display: none
+}
+
+.tools {
+  flex-wrap: wrap;
+  gap: 8px
+}
+
+.btn.sel {
+  background: var(--blue);
+  border-color: transparent;
+  color: #fff
+}
+
+.btn.off {
+  opacity: .45
+}
+
+.rng {
+  width: 220px;
+  max-width: 100%;
+  border: 1px solid var(--edge);
+  border-radius: 980px;
+  padding: 10px 18px;
+  font: 500 15px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  text-align: center;
+  background: var(--glass);
+  color: var(--text)
+}
+
+.rng::placeholder {
+  color: var(--sub)
+}
+
 @keyframes sp {
   to {
     transform: rotate(360deg)

@@ -1,6 +1,22 @@
 // Conversión de documentos e imágenes. Usa `file` y `ext`, definidos en app.js.
 const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-function inl(s) { return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>").replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>') }
+// Solo se enlazan URL seguras; "javascript:" y similares quedan como texto.
+const safeUrl = u => { u = u.replace(/[\u0000- ]/g, ""); return /^(https?:|mailto:|tel:|#|\/|\.\.?\/)/i.test(u) || !/^[a-z][a-z0-9+.-]*:/i.test(u) };
+function inl(s) { return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>").replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => safeUrl(u.replace(/&amp;/g, "&")) ? '<a href="' + u.replace(/"/g, "&quot;") + '">' + t + "</a>" : t) }
+// HTML de entrada no confiable: se analiza sin ejecutarlo y se quitan scripts, eventos, enlaces peligrosos e imágenes remotas.
+function cleanHtml(src) {
+  const d = new DOMParser().parseFromString(src, "text/html");
+  d.querySelectorAll("script,style,iframe,frame,object,embed,link,meta,base,form,svg,math,audio,video,source,noscript,template").forEach(n => n.remove());
+  d.body.querySelectorAll("*").forEach(n => {
+    for (const a of [...n.attributes]) {
+      const k = a.name.toLowerCase();
+      if (k.startsWith("on") || k === "style" || k === "srcset") n.removeAttribute(a.name);
+      else if ((k === "href" || k === "src") && !(n.tagName === "IMG" && k === "src" ? /^data:image\//i.test(a.value.trim()) : safeUrl(a.value.trim()))) n.removeAttribute(a.name);
+    }
+    if (n.tagName === "IMG" && !n.getAttribute("src")) n.remove();
+  });
+  return d.body.innerHTML;
+}
 function mdToHtml(md) {
   const o = []; let list = null, para = [], code = null;
   const fp = () => { if (para.length) { o.push("<p>" + inl(para.join(" ")) + "</p>"); para = [] } };
@@ -18,8 +34,10 @@ function mdToHtml(md) {
 }
 async function toHtml() {
   if (ext === "pdf") return pdfToHtml();
+  if (["png", "jpg", "webp"].includes(ext)) return imgToHtml();
   if (ext === "docx") return (await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() })).value;
   const t = await file.text();
+  if (ext === "html") return cleanHtml(t);
   return ext === "md" ? mdToHtml(t) : t.split(/\n{2,}/).map(p => "<p>" + esc(p).replace(/\n/g, "<br>") + "</p>").join("\n");
 }
 function htmlToMd(root) {
@@ -31,7 +49,7 @@ function htmlToMd(root) {
     if (t === "p") return "\n\n" + c().trim() + "\n\n";
     if (t === "strong" || t === "b") return "**" + c().trim() + "**";
     if (t === "em" || t === "i") return "*" + c().trim() + "*";
-    if (t === "a") return "[" + c() + "](" + n.getAttribute("href") + ")";
+    if (t === "a") return n.getAttribute("href") ? "[" + c() + "](" + n.getAttribute("href") + ")" : c();
     if (t === "br") return "  \n";
     if (t === "code") return "`" + c() + "`";
     if (t === "ul" || t === "ol") return "\n\n" + [...n.children].map((li, i) => (t === "ol" ? (i + 1) + ". " : "- ") + w(li).trim()).join("\n") + "\n\n";
@@ -40,7 +58,98 @@ function htmlToMd(root) {
   };
   return w(root).replace(/\n{3,}/g, "\n\n").trim() + "\n"
 }
-const need = u => new Promise((r, j) => { if (document.querySelector('script[src="' + u + '"]')) return r(); const s = document.createElement("script"); s.src = u; s.onload = r; s.onerror = () => j(new Error("PDF: no se pudo cargar el lector.")); document.head.appendChild(s) });
+const need = (u, m) => new Promise((r, j) => { if (document.querySelector('script[src="' + u + '"]')) return r(); const s = document.createElement("script"); s.src = u; s.onload = r; s.onerror = () => { s.remove(); j(new Error(m || "PDF: no se pudo cargar el lector.")) }; document.head.appendChild(s) });
+// app.js reemplaza este gancho para mostrar el avance en el círculo central.
+let progress = () => { };
+// OCR con Tesseract.js, servido desde vendor/ (no se descarga nada externo). Lee español e inglés a la vez.
+let ocrW = null, ocrCb = null;
+const abs = p => new URL(p, location.href).href.replace(/\/$/, "");
+async function ocrWorker() {
+  if (ocrW) return ocrW;
+  await need("vendor/tesseract/tesseract.min.js", "OCR: no se pudo cargar el motor de lectura.");
+  try {
+    ocrW = await Tesseract.createWorker(["spa", "eng"], 1, {
+      workerPath: abs("vendor/tesseract/worker.min.js"), corePath: abs("vendor/tesseract"), langPath: abs("vendor/tesseract/lang"),
+      workerBlobURL: false, cacheMethod: "none",
+      logger: m => { if (m.status === "recognizing text" && ocrCb) ocrCb(m.progress) }
+    });
+  } catch (e) { ocrW = null; throw new Error("OCR: no se pudo iniciar el motor de lectura.") }
+  return ocrW;
+}
+async function ocrStop() { const w = ocrW; ocrW = null; ocrCb = null; if (w) { try { await w.terminate() } catch (e) { } } }
+async function ocrText(canvas, cb) { ocrCb = cb; const w = await ocrWorker(); return (await w.recognize(canvas)).data.text }
+async function toOcrCanvas(src) {
+  const bmp = await createImageBitmap(src), c = document.createElement("canvas");
+  c.width = bmp.width; c.height = bmp.height; const x = c.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0);
+  return c;
+}
+const textToHtml = t => t.split(/\n{2,}/).map(p => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean).map(p => "<p>" + esc(p) + "</p>").join("\n");
+async function imgToHtml() {
+  progress("Leyendo texto…");
+  const h = textToHtml(await ocrText(await toOcrCanvas(file), q => progress("Leyendo texto… " + Math.round(q * 100) + "%")));
+  if (!h) throw new Error("OCR: no se encontró texto en la imagen.");
+  return h;
+}
+async function pdfOcrHtml(pdf) {
+  const n = Math.min(pdf.numPages, 100), parts = [];
+  for (let p = 1; p <= n; p++) {
+    const pg = await pdf.getPage(p), v1 = pg.getViewport({ scale: 1 });
+    // Unos 2800 px por el lado largo (≈300 ppp en A4) dan buena lectura sin gastar demasiada memoria.
+    const vp = pg.getViewport({ scale: Math.min(4, Math.max(1, 2800 / Math.max(v1.width, v1.height))) });
+    const c = document.createElement("canvas"); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+    await pg.render({ canvasContext: x, viewport: vp }).promise;
+    parts.push(textToHtml(await ocrText(c, q => progress("OCR · página " + p + " de " + n + " · " + Math.round(q * 100) + "%"))));
+    c.width = c.height = 0;
+  }
+  const h = parts.filter(Boolean).join("\n");
+  if (!h) throw new Error("OCR: no se encontró texto en el PDF.");
+  return h;
+}
+// Utilidades de PDF (pdf-lib): unir, dividir y extraer páginas.
+async function pdfLib() { await need("vendor/pdf-lib.min.js", "PDF: no se pudo cargar la herramienta."); return PDFLib }
+async function openPdf(f) {
+  const L = await pdfLib();
+  try { return await L.PDFDocument.load(await f.arrayBuffer()) }
+  catch (e) { throw new Error(/encrypt/i.test(e && e.message) ? "PDF: «" + f.name + "» está protegido con contraseña." : "PDF: no se pudo leer «" + f.name + "».") }
+}
+const pdfBlob = async d => new Blob([await d.save()], { type: "application/pdf" });
+async function mergePdfs(list) {
+  const out = await (await pdfLib()).PDFDocument.create();
+  for (let i = 0; i < list.length; i++) {
+    progress("Uniendo " + (i + 1) + " de " + list.length);
+    const src = await openPdf(list[i]);
+    (await out.copyPages(src, src.getPageIndices())).forEach(p => out.addPage(p));
+  }
+  return pdfBlob(out);
+}
+// "1-3, 5, 8-" → [0,1,2,4,7,...]. Sin repetidos y en el orden escrito.
+function parseRange(s, n) {
+  const idx = [], bad = () => new Error("PDF: páginas no válidas. Escribe algo como 1-3, 5 (este PDF tiene " + n + (n === 1 ? " página)." : " páginas)."));
+  const parts = s.split(/[,;\s]+/).filter(Boolean); if (!parts.length) throw bad();
+  for (const part of parts) {
+    const m = part.match(/^(\d+)?(-)?(\d+)?$/); if (!m || (!m[1] && !m[3])) throw bad();
+    const a = m[1] ? +m[1] : 1, b = m[2] ? (m[3] ? +m[3] : n) : a;
+    if (a < 1 || b < a || b > n) throw bad();
+    for (let i = a; i <= b; i++) if (!idx.includes(i - 1)) idx.push(i - 1);
+  }
+  return idx;
+}
+async function extractPdf(f, range) {
+  const src = await openPdf(f), out = await PDFLib.PDFDocument.create();
+  (await out.copyPages(src, parseRange(range, src.getPageCount()))).forEach(p => out.addPage(p));
+  return pdfBlob(out);
+}
+async function splitPdf(f) {
+  const src = await openPdf(f), n = src.getPageCount(), base = f.name.replace(/\.[^.]+$/, ""), res = [];
+  for (let i = 0; i < n; i++) {
+    progress("Dividiendo " + (i + 1) + " de " + n);
+    const d = await PDFLib.PDFDocument.create(); (await d.copyPages(src, [i])).forEach(p => d.addPage(p));
+    res.push({ n: base + "-pagina-" + String(i + 1).padStart(String(n).length, "0"), b: await pdfBlob(d) });
+  }
+  return res;
+}
 async function pdfToHtml() {
   const B = "vendor/pdfjs/";
   await need(B + "pdf.min.js");
@@ -67,7 +176,8 @@ async function pdfToHtml() {
       L.push({ t, y: l.y, h: l.h, p });
     }
   }
-  if (!L.some(l => l.t.trim())) throw new Error("PDF: no tiene texto (¿está escaneado?).");
+  // Sin texto: es un PDF escaneado (solo imágenes), así que se lee con OCR.
+  if (!L.some(l => l.t.trim())) { progress("PDF escaneado: leyendo con OCR…"); return pdfOcrHtml(pdf) }
   const hs = L.map(l => Math.round(l.h)).sort((a, b) => a - b), med = hs[hs.length >> 1] || 10, o = []; let pa = [];
   const fp = () => { if (pa.length) { o.push("<p>" + esc(pa.join(" ")) + "</p>"); pa = [] } };
   L.forEach((l, i) => {
