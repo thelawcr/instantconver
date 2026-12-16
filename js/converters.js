@@ -1,6 +1,22 @@
 // Conversión de documentos e imágenes. Usa `file` y `ext`, definidos en app.js.
 const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-function inl(s) { return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>").replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>') }
+// Solo se enlazan URL seguras; "javascript:" y similares quedan como texto.
+const safeUrl = u => { u = u.replace(/[\u0000- ]/g, ""); return /^(https?:|mailto:|tel:|#|\/|\.\.?\/)/i.test(u) || !/^[a-z][a-z0-9+.-]*:/i.test(u) };
+function inl(s) { return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>").replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => safeUrl(u.replace(/&amp;/g, "&")) ? '<a href="' + u.replace(/"/g, "&quot;") + '">' + t + "</a>" : t) }
+// HTML de entrada no confiable: se analiza sin ejecutarlo y se quitan scripts, eventos, enlaces peligrosos e imágenes remotas.
+function cleanHtml(src) {
+  const d = new DOMParser().parseFromString(src, "text/html");
+  d.querySelectorAll("script,style,iframe,frame,object,embed,link,meta,base,form,svg,math,audio,video,source,noscript,template").forEach(n => n.remove());
+  d.body.querySelectorAll("*").forEach(n => {
+    for (const a of [...n.attributes]) {
+      const k = a.name.toLowerCase();
+      if (k.startsWith("on") || k === "style" || k === "srcset") n.removeAttribute(a.name);
+      else if ((k === "href" || k === "src") && !(n.tagName === "IMG" && k === "src" ? /^data:image\//i.test(a.value.trim()) : safeUrl(a.value.trim()))) n.removeAttribute(a.name);
+    }
+    if (n.tagName === "IMG" && !n.getAttribute("src")) n.remove();
+  });
+  return d.body.innerHTML;
+}
 function mdToHtml(md) {
   const o = []; let list = null, para = [], code = null;
   const fp = () => { if (para.length) { o.push("<p>" + inl(para.join(" ")) + "</p>"); para = [] } };
@@ -20,6 +36,7 @@ async function toHtml() {
   if (ext === "pdf") return pdfToHtml();
   if (ext === "docx") return (await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() })).value;
   const t = await file.text();
+  if (ext === "html") return cleanHtml(t);
   return ext === "md" ? mdToHtml(t) : t.split(/\n{2,}/).map(p => "<p>" + esc(p).replace(/\n/g, "<br>") + "</p>").join("\n");
 }
 function htmlToMd(root) {
@@ -31,7 +48,7 @@ function htmlToMd(root) {
     if (t === "p") return "\n\n" + c().trim() + "\n\n";
     if (t === "strong" || t === "b") return "**" + c().trim() + "**";
     if (t === "em" || t === "i") return "*" + c().trim() + "*";
-    if (t === "a") return "[" + c() + "](" + n.getAttribute("href") + ")";
+    if (t === "a") return n.getAttribute("href") ? "[" + c() + "](" + n.getAttribute("href") + ")" : c();
     if (t === "br") return "  \n";
     if (t === "code") return "`" + c() + "`";
     if (t === "ul" || t === "ol") return "\n\n" + [...n.children].map((li, i) => (t === "ol" ? (i + 1) + ". " : "- ") + w(li).trim()).join("\n") + "\n\n";

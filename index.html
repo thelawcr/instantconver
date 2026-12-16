@@ -39,7 +39,7 @@
         </defs>
         <circle class="ring" r="206" />
       </svg>
-      <input type="file" id="inp" class="sr" tabindex="-1" aria-hidden="true">
+      <input type="file" id="inp" class="sr" tabindex="-1" aria-hidden="true" multiple>
       <button type="button" class="hub" id="hub">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path id="icp" />
@@ -77,6 +77,10 @@
         <h3>Formatos</h3>
         <p>Documentos: DOCX, PDF, MD, TXT y HTML. Imágenes: PNG, JPG y WEBP (también a PDF). El audio llegará más
           adelante.</p>
+        <h3>Varios archivos a la vez</h3>
+        <p>Puedes elegir o soltar hasta 50 archivos del mismo tipo (por ejemplo, varios DOCX). Se convierten todos y
+          descargas un solo ZIP. Si mezclas tipos, se usa el del primer archivo y se omiten los demás. Los HTML se
+          limpian al abrirlos: se quitan scripts y contenido externo.</p>
         <h3>Limitaciones</h3>
         <ul>
           <li>Un PDF escaneado (una foto) no tiene texto y no se puede leer.</li>
@@ -90,7 +94,7 @@
         </ul>
         <h3>Por ahora no incluye</h3>
         <p>OCR (leer texto de PDF escaneados o fotos), audio y video, archivos protegidos con contraseña, el formato
-          .doc antiguo y convertir varios archivos a la vez.</p>
+          .doc antiguo.</p>
         <h3>Mensajes que puedes ver</h3>
         <ul>
           <li><b>"Primero sube un archivo."</b> Toca el círculo central y elige un archivo antes de usar la rueda.</li>

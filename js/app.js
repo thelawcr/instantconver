@@ -1,6 +1,7 @@
 // Estado de la app, rueda de formatos, círculo central y carga de archivos.
 const FM = ["PDF", "DOCX", "MD", "PNG", "JPG", "WEBP", "TXT", "HTML"];
-const MAP = { png: ["PNG", "JPG", "WEBP", "PDF"], jpg: ["PNG", "JPG", "WEBP", "PDF"], webp: ["PNG", "JPG", "WEBP", "PDF"], md: ["PDF", "DOCX", "TXT", "HTML"], txt: ["PDF", "DOCX", "MD", "HTML"], docx: ["PDF", "MD", "TXT", "HTML"], pdf: ["DOCX", "MD", "TXT", "HTML"] };
+const MAP = { png: ["PNG", "JPG", "WEBP", "PDF"], jpg: ["PNG", "JPG", "WEBP", "PDF"], webp: ["PNG", "JPG", "WEBP", "PDF"], md: ["PDF", "DOCX", "TXT", "HTML"], txt: ["PDF", "DOCX", "MD", "HTML"], docx: ["PDF", "MD", "TXT", "HTML"], pdf: ["DOCX", "MD", "TXT", "HTML"], html: ["PDF", "DOCX", "MD", "TXT"] };
+const MAXN = 50;
 const MIME = { PNG: "image/png", JPG: "image/jpeg", WEBP: "image/webp" };
 const ICON = {
   up: "M12 16V4M7 9l5-5 5 5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
@@ -9,7 +10,7 @@ const ICON = {
   busy: "M12 3a9 9 0 1 0 9 9",
   dl: "M12 4v12M7 11l5 5 5-5M5 20h14"
 };
-let file = null, ext = "", info = "", target = null, out = null, outName = "", working = false;
+let files = [], file = null, ext = "", info = "", target = null, out = null, outName = "", working = false;
 const $ = id => document.getElementById(id), NS = "http://www.w3.org/2000/svg", RO = 183, RI = 115;
 const pol = (r, d) => [r * Math.cos(d * Math.PI / 180), r * Math.sin(d * Math.PI / 180)];
 function build() {
@@ -29,7 +30,7 @@ function hubState() {
   if (working) return { icon: "busy", title: "Convirtiendo…", sub: "a " + target };
   if (out) return { icon: "dl", title: "Descargar", sub: outName, cls: "done" };
   if (target) return { icon: "go", title: "Convertir", sub: "a " + target, cls: "ready" };
-  return { icon: "file", title: file.name, sub: info };
+  return { icon: "file", title: files.length > 1 ? files.length + " archivos" : file.name, sub: info };
 }
 function refresh() {
   const ok = MAP[ext] || [];
@@ -45,7 +46,7 @@ function refresh() {
   const h = hubState(), hub = $("hub");
   $("icp").setAttribute("d", ICON[h.icon]); $("fn").textContent = h.title; $("ft").textContent = h.sub;
   hub.classList.remove("nudge"); hub.classList.toggle("ready", h.cls === "ready"); hub.classList.toggle("done", h.cls === "done");
-  hub.title = file ? file.name : ""; hub.setAttribute("aria-busy", working);
+  hub.title = file ? files.map(f => f.name).join(", ") : ""; hub.setAttribute("aria-busy", working);
   $("wrap").classList.toggle("busy", working);
   $("reset").hidden = !file || working; $("reset").textContent = out ? "Convertir otro" : "Quitar archivo";
 }
@@ -60,41 +61,66 @@ function pick(f) {
   target = f; out = null; say(""); refresh();
 }
 function say(t, kind = "") { $("msg").textContent = t; $("msg").className = "msg " + kind }
-function load(f) {
+const extOf = f => { const e = (f.name.split(".").pop() || "").toLowerCase(); return e === "jpeg" ? "jpg" : e === "htm" ? "html" : e };
+// Acepta uno o varios archivos. Si son varios, se convierten juntos los que comparten el tipo del primero.
+function load(list) {
   if (working) return;
-  file = f; ext = (f.name.split(".").pop() || "").toLowerCase(); if (ext === "jpeg") ext = "jpg";
-  target = null; out = null;
-  const sz = f.size > 1e6 ? (f.size / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(f.size / 1e3)) + " KB";
-  info = (ext.toUpperCase() || "?") + " · " + sz;
-  if (MAP[ext]) say("Elige el formato de salida en la rueda.");
-  else say(ext === "doc" ? "Los .doc antiguos no se admiten: guárdalo como .docx desde Word." : "Este tipo de archivo todavía no es compatible.", "err");
+  list = [...list]; if (!list.length) return;
+  const e0 = extOf(list[0]);
+  let sel = MAP[e0] ? list.filter(f => extOf(f) === e0) : [list[0]];
+  const skipped = list.length - sel.length, cut = sel.length > MAXN;
+  if (cut) sel = sel.slice(0, MAXN);
+  files = sel; file = sel[0]; ext = e0; target = null; out = null; outName = "";
+  const bytes = sel.reduce((s, f) => s + f.size, 0);
+  const sz = bytes > 1e6 ? (bytes / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1e3)) + " KB";
+  info = (ext.toUpperCase() || "?") + " · " + (sel.length > 1 ? sel.length + " archivos · " : "") + sz;
+  if (MAP[ext]) {
+    let m = "Elige el formato de salida en la rueda.";
+    if (skipped) m += " Se omitieron " + skipped + " archivo(s) de otro tipo.";
+    if (cut) m += " Máximo " + MAXN + " archivos por lote.";
+    say(m);
+  } else say(ext === "doc" ? "Los .doc antiguos no se admiten: guárdalo como .docx desde Word." : "Este tipo de archivo todavía no es compatible.", "err");
   refresh();
 }
 function reset() {
   if (working) return;
-  file = null; ext = ""; info = ""; target = null; out = null; outName = ""; say(""); refresh();
+  files = []; file = null; ext = ""; info = ""; target = null; out = null; outName = ""; say(""); refresh();
+}
+async function convertOne() {
+  if (target === "PDF" && ["png", "jpg", "webp"].includes(ext)) return imgToPdf();
+  if (MIME[target]) {
+    const bmp = await createImageBitmap(file), c = document.createElement("canvas");
+    c.width = bmp.width; c.height = bmp.height; const x = c.getContext("2d");
+    if (target === "JPG") { x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height) }
+    x.drawImage(bmp, 0, 0);
+    return new Promise(r => c.toBlob(r, MIME[target], .92));
+  }
+  return ext === "docx" && target === "PDF" ? docxToPdf() : fromHtml(await toHtml(), target);
 }
 async function convert() {
   working = true; say(""); refresh();
+  const list = files.slice(), t = target.toLowerCase(), res = []; let fail = 0, lastErr = null;
   try {
     await new Promise(r => setTimeout(r, 600));
-    const base = file.name.replace(/\.[^.]+$/, ""), t = target.toLowerCase();
-    if (target === "PDF" && ["png", "jpg", "webp"].includes(ext)) {
-      out = await imgToPdf();
-    } else if (MIME[target]) {
-      const bmp = await createImageBitmap(file), c = document.createElement("canvas");
-      c.width = bmp.width; c.height = bmp.height; const x = c.getContext("2d");
-      if (target === "JPG") { x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height) }
-      x.drawImage(bmp, 0, 0);
-      out = await new Promise(r => c.toBlob(r, MIME[target], .92));
-    } else {
-      out = ext === "docx" && target === "PDF" ? await docxToPdf() : await fromHtml(await toHtml(), target);
+    for (let i = 0; i < list.length; i++) {
+      file = list[i]; // Los conversores leen la variable global `file`.
+      if (list.length > 1) { $("ft").textContent = (i + 1) + " de " + list.length; say("Convirtiendo " + (i + 1) + " de " + list.length + "…") }
+      try {
+        const b = await convertOne(); if (!b) throw new Error("Sin resultado");
+        res.push({ n: file.name.replace(/\.[^.]+$/, ""), b });
+      } catch (e) { fail++; lastErr = e }
     }
-    if (!out) throw new Error("Sin resultado");
-    outName = base + "." + t;
-    say("Listo: " + outName, "ok");
-  } catch (e) { out = null; say(e && e.message && e.message.startsWith("PDF") ? e.message : "No se pudo convertir este archivo.", "err") }
-  working = false; refresh();
+    file = list[0];
+    if (!res.length) throw lastErr || new Error("Sin resultado");
+    if (res.length === 1 && list.length === 1) { out = res[0].b; outName = res[0].n + "." + t }
+    else {
+      const z = new JSZip(), used = new Set();
+      for (const r of res) { let n = r.n + "." + t, k = 1; while (used.has(n)) n = r.n + " (" + ++k + ")." + t; used.add(n); z.file(n, r.b) }
+      out = await z.generateAsync({ type: "blob", mimeType: "application/zip" }); outName = "convertidos.zip";
+    }
+    say("Listo: " + outName + (fail ? " (" + fail + " archivo(s) no se pudieron convertir)" : ""), fail ? "err" : "ok");
+  } catch (e) { out = null; say(list.length === 1 && e && e.message && e.message.startsWith("PDF") ? e.message : list.length > 1 ? "No se pudo convertir ningún archivo." : "No se pudo convertir este archivo.", "err") }
+  file = list[0]; working = false; refresh();
 }
 async function save() {
   try {
@@ -106,7 +132,7 @@ async function save() {
 $("hub").onclick = () => { if (working) return; if (out) save(); else if (target) convert(); else $("inp").click() };
 $("hub").addEventListener("animationend", e => { if (e.animationName === "nu") $("hub").classList.remove("nudge") });
 $("reset").onclick = reset;
-$("inp").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) load(f) };
+$("inp").onchange = e => { const l = [...e.target.files]; e.target.value = ""; if (l.length) load(l) };
 // Se puede soltar el archivo en cualquier parte, para que el navegador no lo abra y saque al usuario de la app.
 let dragDepth = 0;
 const hasFile = e => [...(e.dataTransfer ? e.dataTransfer.types : [])].includes("Files");
@@ -116,7 +142,7 @@ document.addEventListener("dragleave", e => { if (!hasFile(e)) return; dragDepth
 document.addEventListener("drop", e => {
   if (!hasFile(e)) return;
   e.preventDefault(); dragDepth = 0; document.body.classList.remove("drag");
-  if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]);
+  if (e.dataTransfer.files.length) load(e.dataTransfer.files);
 });
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-d]"); if (b) { $(b.dataset.d).showModal(); return }
